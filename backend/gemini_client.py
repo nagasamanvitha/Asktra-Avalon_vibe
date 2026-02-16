@@ -145,7 +145,7 @@ class GeminiClient:
         model: Optional[str] = None,
     ):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
-        self.model = model or os.environ.get("GEMINI_MODEL", "gemini-3-flash-preview")
+        self.model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
         self._client = None
         self._dataset = None
 

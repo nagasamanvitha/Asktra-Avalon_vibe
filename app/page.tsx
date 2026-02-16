@@ -9,6 +9,7 @@ import SourcePanel from "@/frontend/src/components/SourcePanel";
 import DocDiff from "@/frontend/src/components/DocDiff";
 import ExperimentPanel from "@/frontend/src/components/ExperimentPanel";
 import FindingsSidebar from "@/frontend/src/components/FindingsSidebar";
+import { RelayStream } from "@/components/RelayStream";
 
 const API_BASE = "/api";
 const SOURCE_KEYS = ["slack", "git", "jira", "docs", "releases"];
@@ -223,6 +224,7 @@ export default function Page() {
           fix_steps: result.fix_steps ?? [],
           verification: result.verification,
           sources: result.sources ?? [],
+          truth_gaps: result.truth_gaps ?? [],
         }),
       });
       if (!res.ok) {
@@ -462,6 +464,11 @@ export default function Page() {
           <footer className="footer">
             Asktra doesn&apos;t answer questions — it protects systems by remembering why the code exists.
           </footer>
+
+          {/* Relay Stream Panel */}
+          <div className="mt-6">
+            <RelayStream />
+          </div>
         </main>
         <FindingsSidebar
           sessionMemory={sessionMemory}

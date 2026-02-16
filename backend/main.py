@@ -216,7 +216,7 @@ def get_gemini_bundle() -> GeminiClient:
     bundle_key = os.environ.get("GEMINI_BUNDLE_API_KEY")
     if bundle_key:
         # Always use the bundle key when set (no cache). Use Gemini 3 for bundle when bundle key is set.
-        model = os.environ.get("GEMINI_BUNDLE_MODEL") or "gemini-3-flash-preview"
+        model = os.environ.get("GEMINI_BUNDLE_MODEL") or "gemini-2.5-flash"
         return GeminiClient(api_key=bundle_key, model=model)
     global _gemini_bundle
     if _gemini_bundle is None:

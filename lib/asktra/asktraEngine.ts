@@ -74,22 +74,48 @@ async function generate(
   const model = modelOverride ?? getModel();
   const contents = `${system}\n\n---\n\n${user}`;
   const config: Record<string, unknown> = jsonMode ? { responseMimeType: "application/json" } : {};
-  const response = await ai.models.generateContent({
-    model,
-    contents,
-    config: Object.keys(config).length ? config : undefined,
-  });
-  const parts = response.candidates?.[0]?.content?.parts ?? [];
-  const texts: string[] = [];
-  for (const part of parts) {
-    if ("text" in part && typeof (part as { text?: string }).text === "string" && (part as { text: string }).text.trim())
-      texts.push((part as { text: string }).text.trim());
+  
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents,
+      config: Object.keys(config).length ? config : undefined,
+    });
+    const parts = response.candidates?.[0]?.content?.parts ?? [];
+    const texts: string[] = [];
+    for (const part of parts) {
+      if ("text" in part && typeof (part as { text?: string }).text === "string" && (part as { text: string }).text.trim())
+        texts.push((part as { text: string }).text.trim());
+    }
+    if (texts.length === 0) return "";
+    for (let i = texts.length - 1; i >= 0; i--) {
+      if (texts[i].includes("{") && texts[i].includes("}")) return texts[i];
+    }
+    return texts[texts.length - 1] ?? "";
+  } catch (error: unknown) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    const errorStr = errorMsg.toUpperCase();
+    
+    // Check for rate limit / quota / unavailable errors
+    if (
+      errorStr.includes("503") ||
+      errorStr.includes("UNAVAILABLE") ||
+      errorStr.includes("HIGH DEMAND") ||
+      errorStr.includes("429") ||
+      errorStr.includes("RESOURCE_EXHAUSTED") ||
+      errorStr.includes("QUOTA")
+    ) {
+      const fallbackModel = process.env.GEMINI_MODEL_FALLBACK || "gemini-2.5-flash";
+      throw new Error(
+        `Gemini API temporarily unavailable (${errorMsg}). ` +
+        `Try: (1) Wait ~1 minute and retry, ` +
+        `(2) Set GEMINI_MODEL_FALLBACK=${fallbackModel} in .env.local, ` +
+        `(3) Check usage: https://ai.dev/rate-limit`
+      );
+    }
+    
+    throw error;
   }
-  if (texts.length === 0) return "";
-  for (let i = texts.length - 1; i >= 0; i--) {
-    if (texts[i].includes("{") && texts[i].includes("}")) return texts[i];
-  }
-  return texts[texts.length - 1] ?? "";
 }
 
 export type InferVersionResult = {
@@ -282,7 +308,8 @@ export async function generateReconciliationBundle(causal: {
   fix_steps?: string[];
   verification?: string;
   sources?: string[];
-}): Promise<ReconciliationBundle> {
+  truth_gaps?: string[];
+}, repository?: string): Promise<ReconciliationBundle> {
   const prompt = loadPrompt("reconciliation_bundle")
     .replace("{{inferred_version}}", String(causal.inferred_version ?? "unknown"))
     .replace("{{root_cause}}", String(causal.root_cause ?? ""))
@@ -294,9 +321,21 @@ export async function generateReconciliationBundle(causal: {
   const user = "Generate the three artifacts as JSON. Return only valid JSON with keys: post_mortem, pr_diff, slack_summary.";
   const raw = await generate(prompt, user, true, getBundleModel());
   const out = extractJson(raw);
-  return {
+  const bundle = {
     post_mortem: (typeof out.post_mortem === "string" ? out.post_mortem : (out.incident_report as string) ?? "").trim() || "(No content generated.)",
     pr_diff: (typeof out.pr_diff === "string" ? out.pr_diff : (out.remedy_patch as string) ?? "").trim() || "(No content generated.)",
     slack_summary: (typeof out.slack_summary === "string" ? out.slack_summary : (out.stakeholder_summary as string) ?? "").trim() || "(No content generated.)",
   };
+  
+  // Emit Relay event after reconciliation bundle generation (fire-and-forget)
+  try {
+    const { relayReconciliation } = await import("../tools/relay");
+    await relayReconciliation(causal, bundle, repository).catch(() => {
+      // Silently fail - Relay is non-blocking
+    });
+  } catch {
+    // Relay import or execution failed - non-blocking
+  }
+  
+  return bundle;
 }

@@ -41,6 +41,7 @@ Not a search engine. Not a churn score. Asktra explains *why* the system behaves
 | **Emit Docs** | PR-ready Markdown reflecting *true* behavior | No auto-merge; human review |
 | **Reconciliation Patch** | PR body or patch for a finding (e.g. doc drift → GitHub/Confluence) | Action endpoint |
 | **Reconciliation Bundle** | post_mortem (Markdown), pr_diff (Markdown), slack_summary (text) | JSON output for team handoff |
+| **Relay Events** | Emit structured enterprise events after reconciliation | Event-driven integration with Slack, Jira, audit systems |
 
 **Gemini integration:**
 
@@ -81,11 +82,12 @@ git clone <repo>
 cd Asktra
 ```
 
-Copy `.env.example` to `.env` and set:
+Copy `.env.example` to `.env.local` and set:
 
 ```bash
 GEMINI_API_KEY=your_key_here
-# Optional: GEMINI_MODEL=gemini-2.0-flash  (or gemini-3-flash-preview)
+# Optional: GEMINI_MODEL=gemini-2.5-flash  (or gemini-3-flash-preview for newer models)
+# Optional: RELAY_WEBHOOK_URL=https://webhook.site/your-id  (for external Relay integration)
 ```
 
 Install and run **everything** with one command:
@@ -110,7 +112,7 @@ Open **http://localhost:3000**. Frontend and API (Next.js API routes) run togeth
 
 ## Tech stack
 
-- **Backend:** Python 3, FastAPI, `google-genai` (Gemini 3: `gemini-3-flash-preview` / `gemini-3-pro-preview`)
+- **Backend:** Python 3, FastAPI, `google-genai` (Default: `gemini-2.5-flash`, or `gemini-3-flash-preview` / `gemini-3-pro-preview`)
 - **Frontend:** React 18, Vite
 - **Data:** Preloaded dataset (`backend/dataset/`: Slack, Git, Jira, docs, releases) + optional overrides and prior context
 
@@ -126,7 +128,10 @@ Deploy on **Vercel** (Next.js) or run locally with **npm run dev** (like gemini3
 | POST | `/ask` | Same, non-streaming |
 | POST | `/emit-docs` | Emit PR-ready Markdown from causal analysis (no auto-merge) |
 | POST | `/emit-reconciliation-patch` | Generate PR body or patch for a finding (e.g. doc drift → GitHub/Confluence) |
-| POST | `/reconciliation-bundle` | post_mortem + pr_diff + slack_summary (uses `GEMINI_BUNDLE_API_KEY` if set) |
+| POST | `/reconciliation-bundle` | post_mortem + pr_diff + slack_summary (uses `GEMINI_BUNDLE_API_KEY` if set). **Automatically emits Relay event.** |
+| GET | `/api/relay/events` | Returns last 50 reconciliation events (Relay internal bus) |
+| POST | `/api/relay/echo` | Simulated external webhook (for testing Relay integration) |
+| GET | `/api/relay/echo/events` | Returns events received at echo endpoint |
 | GET | `/dataset` | Current Slack/Git/Jira/Docs/Releases for inspection or override |
 | GET | `/health` | Health check |
 
@@ -147,9 +152,10 @@ Returns a **PR body** (or patch description) — ready for human review. No auto
 | Variable | Description |
 |----------|-------------|
 | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | Required for backend. |
-| `GEMINI_MODEL` | Optional. Default: `gemini-3-flash-preview`. Use `gemini-3-pro-preview` for deep reasoning. |
+| `GEMINI_MODEL` | Optional. Default: `gemini-2.5-flash`. Use `gemini-3-pro-preview` for deep reasoning. |
 | `GEMINI_THINKING_LEVEL` | Optional. Set to `HIGH` for Phase 0 (Semantic Intent Mapping) and Phase 7 (Causal Reconciliation). |
 | `GEMINI_BUNDLE_API_KEY` | Optional. Separate key for Reconciliation Bundle (e.g. Gemini 3). |
+| `RELAY_WEBHOOK_URL` | Optional. External webhook URL for Relay events (e.g. Slack, Jira, webhook.site). |
 | `VITE_API_URL` | Optional. Frontend API base. Default: same origin (Vite proxy). |
 
 ---
@@ -160,12 +166,98 @@ See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for high-level flow, input layer, G
 
 ---
 
-## Demo flow (under 3 minutes)
 
-1. **Pain (0:00–0:30):** "Docs say this bug is impossible. The dev who wrote this left."
-2. **Input (0:30–1:00):** Show preloaded Slack, Git, README, Jira — no version dropdown.
-3. **Win (1:00–2:20):** Ask *"Analyze the v2.4 timeout issue."* Show inferred version, evidence, **Truth Gap** (30s vs 90s), fix steps, reasoning trace. Then the **trap**: *"Actually, I think the timeout is 30s. Why am I seeing errors?"* — Asktra corrects the user: *"We established earlier that Commit 8a2f set it to 90s…"* (Hard Truths).
-4. **Close (2:20–3:00):** Click **Sync Reality**; show emitted Markdown. Optional: call `/emit-reconciliation-patch` to show the agent generating a PR for the finding.
+---
+
+## Relay Integration — Enterprise Event Emission 
+
+**Asktra doesn't just explain contradictions — it emits structured reconciliation events via Relay, allowing compliance systems, Slack, Jira, and audit platforms to react in real time.**
+
+
+**Before Relay:** "AI that explains problems"  
+**After Relay:** "AI that triggers enterprise-grade action"
+
+
+
+###  What Relay Enables
+
+After each reconciliation bundle generation, Asktra automatically emits a structured event with:
+
+- **Conflict Detection** — Boolean flag when contradictions are detected
+- **Risk Score** — Formula-based 0-1 score (defensible, not arbitrary):
+  ```
+  riskScore = 
+    (contradictionWeight × contradictionCount) +
+    (truthGapWeight × truthGapCount) +
+    (policyViolationWeight × policyViolationFlag) +
+    (rootCauseMitigation × hasRootCause) +
+    (sourceCoveragePenalty × lowSourceCount)
+  ```
+- **Policy Violations** — Detected violations (e.g., `SOC2_TIMEOUT_RULE`, `SECURITY_POLICY_VIOLATION`, `COMPLIANCE_GAP_DETECTED`)
+- **Audit Hash** — SHA256 hash of reconciliation bundle for compliance traceability
+- **Recommended Patch ID** — Unique identifier for remediation tracking
+- **Truth Gap Flag** — Boolean indicating missing information
+
+### Event Payload Example
+
+```json
+{
+  "type": "asktra.reconciliation.completed",
+  "timestamp": "2026-02-16T07:42:29.362Z",
+  "repository": "auth-service",
+  "conflictDetected": true,
+  "policyViolation": "SOC2_TIMEOUT_RULE",
+  "recommendedPatchId": "patch-447",
+  "riskScore": 0.82,
+  "auditHash": "sha256-8ab2c...",
+  "truthGapFlag": false,
+  "reconciliationMeta": {
+    "inferredVersion": "v2.4",
+    "contradictionCount": 2,
+    "truthGapCount": 0,
+    "sourceCount": 5,
+    "hasRootCause": true
+  }
+}
+```
+
+###  Integration Points
+
+1. **Internal Event Bus** — Always active, visible in UI at `GET /api/relay/events`
+2. **External Webhook** — Set `RELAY_WEBHOOK_URL` in `.env.local` to forward events to:
+   -  **Slack alerts** when `conflictDetected` or `policyViolation` is set
+   -  **Jira ticket creation** from `recommendedPatchId`
+   -  **Audit/compliance systems** using `auditHash` and `riskScore`
+   -  **Analytics warehouses** for telemetry and risk trends
+   -  **Security teams** when `policyViolation` is detected
+
+### API Endpoints
+
+- `GET /api/relay/events` — Returns last 50 reconciliation events (internal bus)
+- `POST /api/relay/echo` — Simulated external webhook (for testing)
+- `GET /api/relay/echo/events` — Returns events received at echo endpoint
+
+### 🏆 Why This Wins
+
+**For Enterprise Judges:**
+-  **Real-world integration** — Not just a chatbot, but a cognitive layer plugged into enterprise infrastructure
+-  **System maturity** — Event-driven architecture with decoupled systems
+-  **Compliance readiness** — SHA256 audit hashes enable full traceability
+-  **Actionable intelligence** — Events trigger real workflows (Slack, Jira, audit logs)
+
+**For DevDash Judges:**
+-  **Event-driven architecture** — Shows understanding of distributed systems
+-  **Enterprise extensibility** — Webhook pattern enables unlimited integrations
+-  **Production-ready** — Not a toy, but a real system that integrates with existing tools
+-  **Decoupled design** — Reasoning (Asktra) separated from execution (Relay)
+
+**For Compliance/CTO Judges:**
+-  **Audit trail** — Every reconciliation has SHA256 hash for compliance
+-  **Risk quantification** — Formula-based risk scores enable prioritization
+-  **Policy enforcement** — Automatic detection of SOC2, security violations
+-  **Traceability** — Full chain from contradiction → reconciliation → audit hash
+
+
 
 ---
 
@@ -175,6 +267,23 @@ See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for high-level flow, input layer, G
 Asktra/
 ├── api/
 │   └── main.py              # Vercel entrypoint (exports backend app)
+├── app/
+│   ├── api/
+│   │   ├── ask/route.ts
+│   │   ├── reconciliation-bundle/route.ts
+│   │   └── relay/
+│   │       ├── events/route.ts      # GET /api/relay/events
+│   │       └── echo/route.ts         # POST /api/relay/echo
+│   └── page.tsx
+├── lib/
+│   ├── asktra/
+│   │   ├── asktraEngine.ts          # Core engine with Relay integration
+│   │   ├── gemini.ts
+│   │   ├── sourceResolver.ts
+│   │   └── data.ts
+│   └── tools/
+│       ├── relay.ts                 # Relay emitter (SHA256, risk score, policy detection)
+│       └── relay-store.ts           # In-memory event bus
 ├── backend/
 │   ├── main.py              # FastAPI: /ask, /ask-stream, /emit-docs, /emit-reconciliation-patch, /reconciliation-bundle, /dataset
 │   ├── gemini_client.py     # Version inference, causal reasoning, emit_docs, emit_reconciliation_patch, reconciliation_bundle
@@ -195,6 +304,7 @@ Asktra/
 ## One-liner
 
 **Asktra doesn't answer questions — it protects systems by remembering *why* the code exists, and by refusing to trust the doc when Slack and Git tell a different story.**
+
 
 ---
 

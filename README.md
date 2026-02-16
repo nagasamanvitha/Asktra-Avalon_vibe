@@ -237,19 +237,7 @@ After each reconciliation bundle generation, Asktra automatically emits a struct
 - `POST /api/relay/echo` — Simulated external webhook (for testing)
 - `GET /api/relay/echo/events` — Returns events received at echo endpoint
 
-### 🏆 Why This Wins
-
-**For Enterprise Judges:**
--  **Real-world integration** — Not just a chatbot, but a cognitive layer plugged into enterprise infrastructure
--  **System maturity** — Event-driven architecture with decoupled systems
--  **Compliance readiness** — SHA256 audit hashes enable full traceability
--  **Actionable intelligence** — Events trigger real workflows (Slack, Jira, audit logs)
-
-**For DevDash Judges:**
--  **Event-driven architecture** — Shows understanding of distributed systems
--  **Enterprise extensibility** — Webhook pattern enables unlimited integrations
--  **Production-ready** — Not a toy, but a real system that integrates with existing tools
--  **Decoupled design** — Reasoning (Asktra) separated from execution (Relay)
+###  Why This 
 
 **For Compliance/CTO Judges:**
 -  **Audit trail** — Every reconciliation has SHA256 hash for compliance
